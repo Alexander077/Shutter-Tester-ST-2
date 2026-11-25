@@ -127,8 +127,7 @@ enum class SensorMesuringState
 {
 	Idle,
 	PulseActive,
-	WaitForZero,
-	MeasurementFinished
+	WaitForZero
 };
 
 #define EDGE_BUFFER_SIZE 500 // Храним первые 500 мкс (250 сэмплов) импульса
@@ -1489,7 +1488,6 @@ void drawMeasuringScreen()
 		// uint32_t sensor2ADCSamplesCounter = 0;
 		// bool isSensor2Opened = false;
 		// bool isSensor2Closed = false;
-		uint32_t time = 0;
 
 		vTaskPrioritySet(NULL, configMAX_PRIORITIES - 1);
 
@@ -1525,14 +1523,35 @@ void drawMeasuringScreen()
 		sensor1State = SensorMesuringState::Idle;
 		pulseSampleCount = 0;
 		maxVal = 0;
-		edgeBuffer[EDGE_BUFFER_SIZE] = {0};
+		memset(edgeBuffer, 0, sizeof(edgeBuffer));
 		uint32_t sensorPulseWidthUs = 0;
+		uint32_t sensorPulseWidthMinUs = UINT32_MAX;
+		uint32_t sensorPulseWidthMaxUs = 0;
+		uint32_t pulsesMeasuredCount = 0;
+		uint32_t lastPulseReportMs = 0;
 
 		static const uint16_t waveformRecordbufferLength = 5000;
 		static uint16_t waveformRecordbuffer[waveformRecordbufferLength] = {0};
 		static uint16_t waveformRecordbufferIndex = 0;
 		waveformRecordbufferIndex = 0;
-		waveformRecordbuffer[waveformRecordbufferLength] = {0};
+		memset(waveformRecordbuffer, 0, sizeof(waveformRecordbuffer));
+
+		auto recordWaveformSample = [](uint16_t val)
+		{
+			if (waveformRecordbufferIndex < waveformRecordbufferLength)
+			{
+				waveformRecordbuffer[waveformRecordbufferIndex++] = val;
+			}
+		};
+
+		auto dumpWaveform = []()
+		{
+			for (uint16_t i = 0; i < waveformRecordbufferIndex; i++)
+			{
+				printf("%u\n", waveformRecordbuffer[i]);
+			}
+			fflush(stdout);
+		};
 
 		printf("ADC reading started\n");
 		fflush(stdout);
@@ -1542,6 +1561,7 @@ void drawMeasuringScreen()
 			if (isApiRequestReceived) // ВЫХОД ДЛЯ API с остановкой АЦП
 			{
 				ESP_ERROR_CHECK(adc_continuous_stop(handle));
+				dumpWaveform();
 				return;
 			}
 
@@ -1571,7 +1591,7 @@ void drawMeasuringScreen()
 								maxVal = val;
 								pulseSampleCount = 0;
 								edgeBuffer[0] = val;
-								waveformRecordbuffer[waveformRecordbufferIndex++] = val;
+								recordWaveformSample(val);
 							}
 						}
 						else if (sensor1State == SensorMesuringState::PulseActive)
@@ -1584,7 +1604,7 @@ void drawMeasuringScreen()
 								edgeBuffer[pulseSampleCount] = val;
 							}
 
-							waveformRecordbuffer[waveformRecordbufferIndex++] = val;
+							recordWaveformSample(val);
 
 							// Постоянно обновляем значение вершины
 							if (val > maxVal)
@@ -1623,12 +1643,36 @@ void drawMeasuringScreen()
 						}
 						else if (sensor1State == SensorMesuringState::WaitForZero)
 						{
-							waveformRecordbuffer[waveformRecordbufferIndex++] = val;
+							recordWaveformSample(val);
 
 							// Ждем пока сигнал опустится до нуля (или почти до нуля)
 							if (val < RESET_THRESHOLD)
 							{
-								sensor1State = SensorMesuringState::MeasurementFinished;
+								pulsesMeasuredCount++;
+
+								if (sensorPulseWidthUs < sensorPulseWidthMinUs)
+								{
+									sensorPulseWidthMinUs = sensorPulseWidthUs;
+								}
+								if (sensorPulseWidthUs > sensorPulseWidthMaxUs)
+								{
+									sensorPulseWidthMaxUs = sensorPulseWidthUs;
+								}
+
+								// Throttled report: blocking printf at 115200 baud would stall the sampling loop
+								uint32_t nowMs = millis();
+								if (nowMs - lastPulseReportMs >= 100)
+								{
+									printf("Measured pulse width for sensor 1: %" PRIu32 " us (min: %" PRIu32 ", max: %" PRIu32 ", pulses: %" PRIu32 ")\n",
+												 sensorPulseWidthUs, sensorPulseWidthMinUs, sensorPulseWidthMaxUs, pulsesMeasuredCount);
+									fflush(stdout);
+									lastPulseReportMs = nowMs;
+								}
+
+								// Re-arm for the next pulse wave
+								sensor1State = SensorMesuringState::Idle;
+								pulseSampleCount = 0;
+								maxVal = 0;
 							}
 						}
 					}
@@ -1647,44 +1691,8 @@ void drawMeasuringScreen()
 			if (button.isClicked())
 			{
 				ESP_ERROR_CHECK(adc_continuous_stop(handle));
+				dumpWaveform();
 				return;
-			}
-			else if (sensor1State == SensorMesuringState::MeasurementFinished) // Check if at least one sensor has data
-			{
-				if (time == 0)
-				{
-					time = millis();
-				}
-
-				// wait for other sensors to get data
-				if (millis() - time > 500)
-				{
-					ESP_ERROR_CHECK(adc_continuous_stop(handle));
-
-					for (size_t i = 0; i < waveformRecordbufferIndex; i++)
-					{
-						printf("%u\n", waveformRecordbuffer[i]);
-					}
-
-					printf("Measured pulse width for sensor 1: %" PRIu32 " us\n", sensorPulseWidthUs);
-					
-					fflush(stdout);
-					
-					// fflush(stdout);
-					// SERIAL_API_DEBUG_PRINT("ADC conversions taken for sensor 2: %" PRIu32, sensor2ADCSamplesCounter);
-
-					// drawMeasuredScreen(sensor1ADCSamplesCounter * ONE_ADC_CONVERSION_TIME_US,
-					// 									 sensor2ADCSamplesCounter * ONE_ADC_CONVERSION_TIME_US,
-					// 									 (curtain1ADCSamplesCounter / 2) * ONE_ADC_CONVERSION_TIME_US,
-					// 									 (curtain2ADCSamplesCounter / 2) * ONE_ADC_CONVERSION_TIME_US);
-
-					/* for (uint8_t i = 0; i < resArrLength - 1; i++)
-					{
-						ESP_LOGI("", "$%" PRIu16 " %" PRIu16 ";", sensor1ResArr[i], sensor2ResArr[i]);
-					} */
-
-					return;
-				}
 			}
 		}
 		// ESP_ERROR_CHECK(adc_continuous_deinit(handle));
