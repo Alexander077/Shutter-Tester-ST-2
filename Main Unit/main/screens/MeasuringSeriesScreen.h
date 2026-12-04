@@ -59,6 +59,7 @@ void drawMeasuringSeriesScreen(uint8_t seriesCount)
 
   measurementSeries.totalCount = seriesCount;
   measurementSeries.storedCount = 0;
+  measurementSeries.referenceTimeMs = currentReferenceTimeMs;
 
   for (uint8_t measurementIndex = 0; measurementIndex < seriesCount; measurementIndex++)
   {

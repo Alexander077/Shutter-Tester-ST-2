@@ -19,7 +19,7 @@ void computeSeriesFieldStats(const MeasurementSeries &series, SeriesField field,
 {
   double sum = 0;
   double sumTime = 0;
-  const bool isSpeedField = field == SeriesField::SENSOR0_SPEED || field == SeriesField::SENSOR1_SPEED;
+  const bool isSpeedField = field == SeriesField::SENSOR0_SPEED || field == SeriesField::SENSOR1_SPEED || field == SeriesField::AVERAGE_SPEED;
   stats.avg = 0;
   stats.min = 0;
   stats.max = 0;
@@ -57,9 +57,18 @@ void computeSeriesFieldStats(const MeasurementSeries &series, SeriesField field,
 
     if (isSpeedField)
     {
-      sumTime += (field == SeriesField::SENSOR0_SPEED)
-                     ? series.results[i].sensor0Time
-                     : series.results[i].sensor1Time;
+      if (field == SeriesField::SENSOR0_SPEED)
+      {
+        sumTime += series.results[i].sensor0Time;
+      }
+      else if (field == SeriesField::SENSOR1_SPEED)
+      {
+        sumTime += series.results[i].sensor1Time;
+      }
+      else
+      {
+        sumTime += (series.results[i].sensor0Time + series.results[i].sensor1Time) / 2.0;
+      }
     }
   }
 

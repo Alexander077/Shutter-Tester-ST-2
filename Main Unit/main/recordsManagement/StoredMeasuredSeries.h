@@ -18,4 +18,8 @@ struct StoredMeasuredSeries
   // User-editable record name, always '\0'-terminated. Appended at the end
   // so the layout of all previous fields is unchanged.
   char name[RECORD_NAME_MAX_LEN + 1];
+
+  // Nominal shutter time of the series in milliseconds (0 = no reference,
+  // e.g. series saved by firmware without reference speed selection).
+  double referenceTimeMs;
 };

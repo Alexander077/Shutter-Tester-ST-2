@@ -58,10 +58,14 @@ void drawNavBar(int16_t activePageIndex, int16_t itemsCount)
 
   double spacingStep = (double)navBarWidth / (double)(itemsCount - 1);
 
+  // Dense page bars (long series reports) need a smaller active marker so it
+  // does not overlap the neighbouring dots.
+  int16_t activeRadius = itemsCount > 16 ? 3 : 4;
+
   for (int8_t i = 0; i < itemsCount; i++)
   {
     int16_t spacing = (int16_t)(i * spacingStep);
-    display->fillCircle(navBarLeftMargin + spacing, navBarY, i == activePageIndex ? 4 : 2, i == activePageIndex ? RGB565(0, 102, 153) : WHITE);
+    display->fillCircle(navBarLeftMargin + spacing, navBarY, i == activePageIndex ? activeRadius : 2, i == activePageIndex ? RGB565(0, 102, 153) : WHITE);
   }
 }
 

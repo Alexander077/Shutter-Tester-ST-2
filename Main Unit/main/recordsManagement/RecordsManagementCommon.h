@@ -58,13 +58,30 @@ struct OldStoredMeasuredResult
   CurtainMovement selectedCurtainMovement;
 };
 
+// Legacy on-flash series layouts (frozen, independent of
+// MEASUREMENT_SERIES_MAX_SIZE): v1 had 5 results per series, first without
+// names and later with a trailing 'name'. They only exist to recognize and
+// convert files written by previous firmware versions.
 struct OldStoredMeasuredSeries
 {
   int32_t recordNumber;
   bool isDeleted;
   uint8_t measurementCount;
-  MeasuredResult results[MEASUREMENT_SERIES_MAX_SIZE];
+  MeasuredResult results[5];
 };
+
+struct LegacyNamedStoredMeasuredSeries
+{
+  int32_t recordNumber;
+  bool isDeleted;
+  uint8_t measurementCount;
+  MeasuredResult results[5];
+  char name[RECORD_NAME_BUF_SIZE];
+};
+
+static_assert(sizeof(OldStoredMeasuredSeries) == 488, "Legacy series layout changed unexpectedly");
+static_assert(sizeof(LegacyNamedStoredMeasuredSeries) == 536, "Legacy named series layout changed unexpectedly");
+static_assert(sizeof(StoredMeasuredSeries) == 1024, "StoredMeasuredSeries layout changed unexpectedly");
 
 // Forward declaration: full definition sits below (after the byte-size
 // getters) so this header keeps its original layout; the migration template
@@ -312,6 +329,117 @@ void initRecordsFile(const char *filePath, int32_t totalCount, int16_t blockSize
   initRecordsFileImpl(filePath, totalCount, blockSize);
 }
 
+// Migrates the series records file written by firmware with 5-result series
+// (named or nameless) to the current layout: 10 results + referenceTimeMs.
+// Old records keep their numbers, names and first 5 results; the reference
+// stays 0 (no reference speed was recorded back then).
+void migrateSeriesFileToReferenceLayout(const char *filePath, int32_t totalCount)
+{
+  struct stat st;
+
+  if (stat(filePath, &st) != 0)
+  {
+    return;
+  }
+
+  const long newExpected = (long)totalCount * (long)sizeof(StoredMeasuredSeries);
+  const long oldNamedExpected = (long)totalCount * (long)sizeof(LegacyNamedStoredMeasuredSeries);
+  const long oldNamelessExpected = (long)totalCount * (long)sizeof(OldStoredMeasuredSeries);
+
+  if ((long)st.st_size == newExpected)
+  {
+    return; // already in the reference layout
+  }
+
+  const bool isNamedLegacy = (long)st.st_size == oldNamedExpected;
+  const bool isNamelessLegacy = (long)st.st_size == oldNamelessExpected;
+
+  if (!isNamedLegacy && !isNamelessLegacy)
+  {
+    ESP_LOGE("", "Series records file '%s' has unexpected size %ld (new=%ld named=%ld nameless=%ld). Recreating.",
+             filePath, (long)st.st_size, newExpected, oldNamedExpected, oldNamelessExpected);
+    remove(filePath);
+    initRecordsFile(filePath, totalCount, sizeof(StoredMeasuredSeries));
+    return;
+  }
+
+  const size_t oldRecordSize = isNamedLegacy ? sizeof(LegacyNamedStoredMeasuredSeries)
+                                             : sizeof(OldStoredMeasuredSeries);
+
+  ESP_LOGI("", "Migrating series records '%s' (%ld -> %ld bytes)", filePath, (long)st.st_size, newExpected);
+
+  FILE *oldFile = fopen(filePath, "r");
+
+  if (oldFile == NULL)
+  {
+    ESP_LOGE("", "Failed to open '%s' for migration", filePath);
+    return;
+  }
+
+  // Legacy records are at most sizeof(LegacyNamedStoredMeasuredSeries) bytes.
+  // Reading slot by slot into a zeroed buffer also covers the nameless layout
+  // (its bytes are a prefix, the name stays empty).
+  static LegacyNamedStoredMeasuredSeries oldBuf[TOTAL_SERIES_COUNT];
+
+  for (int32_t i = 0; i < totalCount; i++)
+  {
+    memset(&oldBuf[i], 0, sizeof(LegacyNamedStoredMeasuredSeries));
+
+    if (fread(&oldBuf[i], oldRecordSize, 1, oldFile) != 1)
+    {
+      ESP_LOGE("", "Failed to read '%s' for migration", filePath);
+      fclose(oldFile);
+      remove(filePath);
+      initRecordsFile(filePath, totalCount, sizeof(StoredMeasuredSeries));
+      return;
+    }
+  }
+
+  fclose(oldFile);
+  remove(filePath);
+  initRecordsFile(filePath, totalCount, sizeof(StoredMeasuredSeries));
+
+  FILE *newFile = fopen(filePath, "r+");
+
+  if (newFile == NULL)
+  {
+    ESP_LOGE("", "Failed to recreate '%s' for migration", filePath);
+    return;
+  }
+
+  for (int32_t i = 0; i < totalCount; i++)
+  {
+    StoredMeasuredSeries fresh;
+    memset(&fresh, 0, sizeof(StoredMeasuredSeries));
+
+    fresh.recordNumber = oldBuf[i].recordNumber;
+    fresh.isDeleted = oldBuf[i].isDeleted;
+    fresh.measurementCount = oldBuf[i].measurementCount > 5 ? 5 : oldBuf[i].measurementCount;
+
+    for (uint8_t r = 0; r < fresh.measurementCount; r++)
+    {
+      fresh.results[r] = oldBuf[i].results[r];
+    }
+
+    if (isNamedLegacy)
+    {
+      copyRecordName(fresh.name, oldBuf[i].name);
+    }
+    else if (oldBuf[i].recordNumber > 0)
+    {
+      formatDefaultRecordName(oldBuf[i].recordNumber, fresh.name);
+    }
+
+    fresh.referenceTimeMs = 0;
+
+    fseek(newFile, i * (long)sizeof(StoredMeasuredSeries), SEEK_SET);
+    fwrite(&fresh, sizeof(StoredMeasuredSeries), 1, newFile);
+  }
+
+  fclose(newFile);
+  ESP_LOGI("", "Migration of '%s' done", filePath);
+}
+
 void initStorage()
 {
   ESP_LOGI("", "Initializing LittleFS");
@@ -361,5 +489,5 @@ void initStorage()
 
   // Migrate old nameless files (same-slot positional rewrite, numbers kept).
   migrateRecordsFileToNamed<StoredMeasuredResult, OldStoredMeasuredResult>(RECORDS_FILE_PATH, TOTAL_RECORDS_COUNT);
-  migrateRecordsFileToNamed<StoredMeasuredSeries, OldStoredMeasuredSeries>(SERIES_FILE_PATH, TOTAL_SERIES_COUNT);
+  migrateSeriesFileToReferenceLayout(SERIES_FILE_PATH, TOTAL_SERIES_COUNT);
 }

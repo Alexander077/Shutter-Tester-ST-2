@@ -2,13 +2,15 @@
 
 #include "lib/MeasuredResult.h"
 #include "screensCommon.h"
+#include "screens/SeriesOverviewPage.h"
 #include "screens/SeriesSummaryPage.h"
 #include "screens/SeriesChartPage.h"
 #include "lib/serialAPI.h"
 
-// Multi-page series report: summary pages (up to 5 fields per page) + 1 chart
-// page per field. Fields with no valid data in the whole series (e.g. curtain
-// and slit data for leaf shutters) are skipped entirely.
+// Multi-page series report: page 0 is the series overview (reference, average
+// exposure, run consistency), then summary pages (up to 5 fields per page),
+// then 1 chart + run values page per field. Fields with no valid data in the
+// whole series (e.g. curtain and slit data for leaf shutters) are skipped.
 void renderSeriesReport(MeasurementSeries &series)
 {
   SeriesField activeFields[SERIES_FIELDS_COUNT];
@@ -22,7 +24,7 @@ void renderSeriesReport(MeasurementSeries &series)
     summaryPagesCount = 1; // always show at least one (possibly empty) summary page
   }
 
-  const int16_t totalPagesCount = summaryPagesCount + activeFieldsCount;
+  const int16_t totalPagesCount = 1 + summaryPagesCount + activeFieldsCount;
   int16_t startEncoderVal = AlexEncoder::counter;
   int8_t prevPageIndex = -1;
   display->fillScreen(BLACK);
@@ -52,13 +54,17 @@ void renderSeriesReport(MeasurementSeries &series)
     {
       display->fillScreen(BLACK);
 
-      if (resultPageIndex < summaryPagesCount)
+      if (resultPageIndex == 0)
       {
-        drawSeriesSummaryPage(series, activeFields, activeFieldsCount, (uint8_t)resultPageIndex, summaryPagesCount);
+        drawSeriesOverviewPage(series);
+      }
+      else if (resultPageIndex <= summaryPagesCount)
+      {
+        drawSeriesSummaryPage(series, activeFields, activeFieldsCount, (uint8_t)(resultPageIndex - 1), summaryPagesCount);
       }
       else
       {
-        drawSeriesChartPage(series, (uint8_t)activeFields[resultPageIndex - summaryPagesCount]);
+        drawSeriesChartPage(series, (uint8_t)activeFields[resultPageIndex - 1 - summaryPagesCount]);
       }
 
       drawNavBar(resultPageIndex, totalPagesCount);

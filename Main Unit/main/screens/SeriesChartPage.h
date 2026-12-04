@@ -18,7 +18,9 @@ void drawTextWithPlaque(const char *text, int16_t x, int16_t y)
   display->print(text);
 }
 
-// Draws one chart page: field values for each measurement in the series
+// Draws one chart page: compact trend chart on top and the exact value of
+// every run below it (two columns of five runs: 1-5 left, 6-10 right), so a
+// series of up to MEASUREMENT_SERIES_MAX_SIZE (10) runs fits on one page.
 void drawSeriesChartPage(const MeasurementSeries &series, uint8_t fieldIndex)
 {
   const SeriesFieldDescriptor &desc = seriesFieldDescriptors[fieldIndex];
@@ -48,13 +50,13 @@ void drawSeriesChartPage(const MeasurementSeries &series, uint8_t fieldIndex)
 
   const int16_t chartX0 = 5;
   const int16_t chartX1 = 154;
-  const int16_t chartY0 = 30;
-  const int16_t chartY1 = 100;
+  const int16_t chartY0 = 20;
+  const int16_t chartY1 = 61;
 
   if (validCount == 0)
   {
     display->setFont(SERIES_CHART_TITLE_FONT);
-    drawStringHCentered("No valid data", 60);
+    drawStringHCentered("No valid data", 55);
     display->setFont(u8g2_font_6x13_tf);
     return;
   }
@@ -179,25 +181,16 @@ void drawSeriesChartPage(const MeasurementSeries &series, uint8_t fieldIndex)
     }
   }
 
-  // label all points for small series, otherwise only min and max
-  bool labelAllPoints = validCount <= 5;
-
-  for (uint8_t k = 0; k < validCount; k++)
+  // Draws one value label above or below its point, flipping the side when
+  // the plaque would leave the chart area or run into the run-number labels.
+  auto drawPointLabel = [&](uint8_t k, bool drawAbove)
   {
-    if (!labelAllPoints && k != minPointIndex && k != maxPointIndex)
-    {
-      continue;
-    }
-
-    bool drawAbove = labelAllPoints ? (k % 2 == 0) : true;
-
-    // flip the label side if its box does not fit (offsets are tuned for u8g2_font_5x7_tf)
     if (drawAbove && pointY[k] - 10 < chartY0)
     {
       drawAbove = false;
     }
 
-    if (!drawAbove && pointY[k] + 9 > chartY1 + 2)
+    if (!drawAbove && pointY[k] + 9 > 63)
     {
       drawAbove = true;
     }
@@ -221,6 +214,65 @@ void drawSeriesChartPage(const MeasurementSeries &series, uint8_t fieldIndex)
     }
 
     drawTextWithPlaque(label, labelX, labelY);
+  };
+
+  // label all points for small series, otherwise only min and max
+  bool labelAllPoints = validCount <= 5;
+
+  if (labelAllPoints)
+  {
+    for (uint8_t k = 0; k < validCount; k++)
+    {
+      drawPointLabel(k, k % 2 == 0);
+    }
+  }
+  else
+  {
+    // keep the min label below and the max label above; force these sides
+    // when the points are close horizontally so the plaques do not overlap
+    drawPointLabel(minPointIndex, false);
+
+    if (maxPointIndex != minPointIndex)
+    {
+      drawPointLabel(maxPointIndex, true);
+    }
+  }
+
+  // exact value of every run: two columns of five runs each (1-5, 6-10)
+  display->drawFastVLine(80, 74, 42, SERIES_GRID_LINE_COLOR);
+
+  for (uint8_t slot = 0; slot < MEASUREMENT_SERIES_MAX_SIZE / 2; slot++)
+  {
+    for (uint8_t column = 0; column < 2; column++)
+    {
+      uint8_t runIndex = column * (MEASUREMENT_SERIES_MAX_SIZE / 2) + slot;
+
+      if (runIndex >= series.storedCount)
+      {
+        continue;
+      }
+
+      int16_t cellX = column == 0 ? 8 : 84;
+      int16_t cellY = 81 + slot * 8;
+
+      double value = getSeriesFieldValue(series.results[runIndex], (SeriesField)fieldIndex);
+
+      char cellBuf[20];
+
+      if (!isSeriesFieldValueValid(value))
+      {
+        snprintf(cellBuf, sizeof(cellBuf), "%u -", (unsigned)(runIndex + 1));
+      }
+      else
+      {
+        char valueBuf[14];
+        formatSeriesFieldValue((SeriesField)fieldIndex, value, valueBuf, sizeof(valueBuf));
+        snprintf(cellBuf, sizeof(cellBuf), "%u %s", (unsigned)(runIndex + 1), valueBuf);
+      }
+
+      display->setCursor(cellX, cellY);
+      display->print(cellBuf);
+    }
   }
 
   display->setFont(u8g2_font_6x13_tf);

@@ -68,6 +68,7 @@ SeriesRecordSaveResult saveSeriesResult(const MeasurementSeries &series, const c
 
   newRes.isDeleted = false;
   newRes.measurementCount = series.storedCount;
+  newRes.referenceTimeMs = series.referenceTimeMs;
   copyRecordName(newRes.name, recordName);
 
   for (uint8_t i = 0; i < series.storedCount && i < MEASUREMENT_SERIES_MAX_SIZE; i++)

@@ -3,6 +3,7 @@
 #include "lib/MeasuredResult.h"
 #include "screensCommon.h"
 #include "screens/MeasurementsCountSelectionScreen.h"
+#include "screens/ReferenceSpeedSelectionScreen.h"
 #include "screens/MeasuringScreen.h"
 #include "screens/MeasuringSeriesScreen.h"
 #include "lib/AlexEncoder.h"
@@ -24,6 +25,47 @@ const char *CurtainMovementItemsStr[CURTAN_MOVEMENT_SELECTION_SCREEN_OPTIONS_COU
 const char *GetCurtainMovementItemTitle(CurtainMovement menuItem)
 {
   return CurtainMovementItemsStr[(uint8_t)menuItem];
+}
+
+enum class MeasurementFlowResult
+{
+  FINISHED,
+  BACK_TO_CURTAIN_MENU
+};
+
+// Runs the selected measurement flow: a single measurement starts right away,
+// a series asks for the reference speed first. 'Go Back' on the reference
+// screen returns to the measurements count screen.
+MeasurementFlowResult runMeasurementFlow(uint8_t measurementsCount)
+{
+  while (true)
+  {
+    if (measurementsCount == 1)
+    {
+      drawMeasuringScreen();
+      return MeasurementFlowResult::FINISHED;
+    }
+
+    int16_t referenceIndex = drawReferenceSpeedSelectionScreen();
+
+    if (isApiRequestReceived)
+      return MeasurementFlowResult::FINISHED; // -1 from the API must not be treated as 'Go Back'
+
+    if (referenceIndex >= 0)
+    {
+      currentReferenceTimeMs = 1000.0 / shutterSpeedsThirdStops[referenceIndex];
+      drawMeasuringSeriesScreen(measurementsCount);
+      return MeasurementFlowResult::FINISHED;
+    }
+
+    measurementsCount = drawMeasurementsCountSelectionScreen();
+
+    if (isApiRequestReceived)
+      return MeasurementFlowResult::FINISHED;
+
+    if (measurementsCount == 0)
+      return MeasurementFlowResult::BACK_TO_CURTAIN_MENU;
+  }
 }
 
 CurtainMovementSelectionScreenResult drawCurtainMovementSelectionScreen()
@@ -114,13 +156,9 @@ CurtainMovementSelectionScreenResult drawCurtainMovementSelectionScreen()
           break; // break inner loop to redraw the curtain movement selection screen
         }
 
-        if (selectedMeasurementsCount == 1)
+        if (runMeasurementFlow(selectedMeasurementsCount) == MeasurementFlowResult::BACK_TO_CURTAIN_MENU)
         {
-          drawMeasuringScreen();
-        }
-        else
-        {
-          drawMeasuringSeriesScreen(selectedMeasurementsCount);
+          break; // 'Go back' on the count screen reached from the reference screen
         }
 
         return CurtainMovementSelectionScreenResult::GO_TO_MAIN_MENU;

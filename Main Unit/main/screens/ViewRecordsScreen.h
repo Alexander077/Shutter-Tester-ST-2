@@ -185,6 +185,7 @@ void drawViewSeriesRecordsScreen()
     MeasurementSeries seriesToDisplay = {};
     seriesToDisplay.totalCount = selectedSeries.measurementCount;
     seriesToDisplay.storedCount = selectedSeries.measurementCount;
+    seriesToDisplay.referenceTimeMs = selectedSeries.referenceTimeMs;
 
     for (uint8_t i = 0; i < selectedSeries.measurementCount && i < MEASUREMENT_SERIES_MAX_SIZE; i++)
     {

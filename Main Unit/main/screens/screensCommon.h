@@ -85,6 +85,7 @@ enum class SeriesField : uint8_t
   SENSOR0_TIME,      // sensor 1 time in milliseconds
   SENSOR1_SPEED,     // shutter speed as 1/X (1000 / sensor1Time)
   SENSOR1_TIME,      // sensor 2 time in milliseconds
+  AVERAGE_SPEED,     // average speed as 1/X (2000 / (t0 + t1))
   CURTAIN1_SPAN_A_TIME,
   CURTAIN1_SPAN_A_SPEED,
   CURTAIN1_TOTAL_TIME,
@@ -93,6 +94,7 @@ enum class SeriesField : uint8_t
   CURTAIN2_TOTAL_TIME,
   SLIT_WIDTH_SENSOR0,
   SLIT_WIDTH_SENSOR1,
+  SLIT_WIDTH_AVERAGE,
   COUNT
 };
 
@@ -118,6 +120,7 @@ const SeriesFieldDescriptor seriesFieldDescriptors[SERIES_FIELDS_COUNT] =
         {"S1 ms", "Sensor 1 time", SeriesValueFormat::PRECISE_TIME},
         {"S2 spd", "Sensor 2 speed", SeriesValueFormat::SPEED_FRACTION},
         {"S2 ms", "Sensor 2 time", SeriesValueFormat::PRECISE_TIME},
+        {"AvgSpd", "Average speed", SeriesValueFormat::SPEED_FRACTION},
         {"C1 spn", "Curtain 1 span time", SeriesValueFormat::COMPACT},
         {"C1 m/s", "Curtain 1 speed", SeriesValueFormat::COMPACT},
         {"C1 tot", "Curtain 1 total time", SeriesValueFormat::COMPACT},
@@ -126,6 +129,7 @@ const SeriesFieldDescriptor seriesFieldDescriptors[SERIES_FIELDS_COUNT] =
         {"C2 tot", "Curtain 2 total time", SeriesValueFormat::COMPACT},
         {"Sl1 mm", "Slit width sensor 1", SeriesValueFormat::COMPACT},
         {"Sl2 mm", "Slit width sensor 2", SeriesValueFormat::COMPACT},
+        {"Sl avg", "Average slit width", SeriesValueFormat::COMPACT},
 };
 
 // MEASUREMENT_SERIES_MAX_SIZE is defined in lib/MeasuredResult.h
@@ -138,13 +142,18 @@ const SeriesFieldDescriptor seriesFieldDescriptors[SERIES_FIELDS_COUNT] =
 #define SERIES_AXIS_COLOR WHITE
 
 // Available series sizes (1 = single measurement, current behavior)
-const uint8_t measurementSeriesOptions[] = {1, 2, 3, 5};
+const uint8_t measurementSeriesOptions[] = {1, 2, 3, 5, 10};
 const uint8_t measurementSeriesOptionsCount = sizeof(measurementSeriesOptions) / sizeof(measurementSeriesOptions[0]);
+
+// Reference (nominal) shutter speed chosen for the next series, in milliseconds.
+// 0 means no reference was chosen (e.g. series saved by older firmware).
+double currentReferenceTimeMs = 0;
 
 struct MeasurementSeries
 {
   uint8_t totalCount;  // how many measurements the series consists of
   uint8_t storedCount; // how many results are actually stored in results[]
+  double referenceTimeMs; // nominal shutter time used for the deviation, 0 = none
   MeasuredResult results[MEASUREMENT_SERIES_MAX_SIZE];
 };
 
@@ -172,6 +181,10 @@ double getSeriesFieldValue(const MeasuredResult &res, SeriesField field)
     return res.sensor1Time > 0 ? 1000.0 / res.sensor1Time : 0;
   case SeriesField::SENSOR1_TIME:
     return res.sensor1Time;
+  case SeriesField::AVERAGE_SPEED:
+    return (res.sensor0Time > 0 && res.sensor1Time > 0)
+               ? 2000.0 / (res.sensor0Time + res.sensor1Time)
+               : 0;
   case SeriesField::CURTAIN1_SPAN_A_TIME:
     return res.curtain1spanAtime;
   case SeriesField::CURTAIN1_SPAN_A_SPEED:
@@ -188,6 +201,8 @@ double getSeriesFieldValue(const MeasuredResult &res, SeriesField field)
     return res.slitWidthSensor0;
   case SeriesField::SLIT_WIDTH_SENSOR1:
     return res.slitWidthSensor1;
+  case SeriesField::SLIT_WIDTH_AVERAGE:
+    return res.slitWidthAverage;
   default:
     return 0;
   }
